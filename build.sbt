@@ -70,6 +70,8 @@ lazy val root = project
   .settings(
     publish / skip := true // Skip publishing for the root project
   )
+  .enablePlugins(Website.plugins*)
+  .settings(Website.settings)
 
 lazy val zioMagnumCommonTest = project
   .in(file("modules/common-test"))
@@ -166,7 +168,9 @@ lazy val docs = project // new documentation project
   .settings(
     plantUMLSource := file("docs/_docs"),
     Compile / plantUMLTarget := "mdoc/_assets/images",
-    Compile / plantUMLFormats := Seq(PlantUMLPlugin.Formats.SVG)
+    Compile / plantUMLFormats := Seq(PlantUMLPlugin.Formats.SVG),
+    // sbt 2.x requires generated resources to live in a managed resource directory
+    Compile / managedResourceDirectories += target.value / (Compile / plantUMLTarget).value
   )
   .settings(
     libraryDependencies += "ch.qos.logback" % "logback-classic" % Versions.logbackClassic
