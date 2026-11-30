@@ -1,4 +1,4 @@
-val scala3Version = "3.10.1"
+val scala3Version = "3.9.0"
 
 // local.sbt may override `version`, leaving these sbt-git keys unused.
 Global / excludeLintKeys ++= Set(git.gitDescribedVersion, git.gitUncommittedChanges)
