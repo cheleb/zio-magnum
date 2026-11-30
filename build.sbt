@@ -13,6 +13,9 @@ val Versions = new {
 
 }
 
+// local.sbt may override `version`, leaving these sbt-git keys unused.
+//Global / excludeLintKeys ++= Set(git.gitDescribedVersion, git.gitUncommittedChanges)
+
 inThisBuild(
   Seq(
     homepage := Some(uri("https://github.com/cheleb/zio-magnum/")),
