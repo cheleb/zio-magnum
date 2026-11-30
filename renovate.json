@@ -5,6 +5,16 @@
   ],
   "packageRules": [
     {
+      "description": "Stay on Scala 3.9.x LTS",
+      "matchDatasources": ["maven"],
+      "matchPackageNames": [
+        "scala",
+        "org.scala-lang:scala3-library_3",
+        "org.scala-lang:scala3-compiler_3"
+      ],
+      "allowedVersions": "/^3\\.9\\./"
+    },
+    {
       "matchUpdateTypes": [
         "minor",
         "patch",
