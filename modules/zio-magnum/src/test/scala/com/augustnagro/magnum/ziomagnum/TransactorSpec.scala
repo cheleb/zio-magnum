@@ -19,6 +19,15 @@ object TransactorSpec
 
   val userRepo = Repo[User, User, Int]
 
+  private object BindingError
+      extends RuntimeException("cannot bind")
+      with NoStackTrace
+
+  /** A value whose codec always throws when bound to a statement. */
+  private case class Unbindable(value: String)
+  private given DbCodec[Unbindable] =
+    DbCodec[String].biMap(Unbindable(_), _ => throw BindingError)
+
   override def spec: ZSpec[TestEnvironment & Scope, Any] =
     suite("ZIO Magnum")(
       test("Transactor commits a transaction") {
@@ -130,6 +139,63 @@ object TransactorSpec
             // name is NOT NULL: violates the constraint when executed
             exit <-
               sql"INSERT INTO users (name, myuuid) VALUES (NULL, ${UUID.randomUUID()})".zUpdate.exit
+          yield exit
+
+        program
+          .map(exit => assert(exit)(fails(isSubtype[SQLException](anything))))
+
+      },
+      test("Parameter binding errors are typed failures") {
+        val program =
+          for
+            given DataSource <- ZIO.service[DataSource]
+            value = Unbindable("boom")
+            update <- sql"UPDATE users SET name = $value".zUpdate.exit
+            query <- sql"SELECT id FROM users WHERE name = $value"
+              .zQuery[Int]
+              .exit
+            stream <- sql"SELECT id FROM users WHERE name = $value"
+              .zStream[Int]()
+              .flatMap(_.runCollect)
+              .exit
+          yield (update, query, stream)
+
+        program
+          .map((update, query, stream) =>
+            assert(update)(fails(equalTo(BindingError))) &&
+              assert(query)(fails(equalTo(BindingError))) &&
+              assert(stream)(fails(equalTo(BindingError)))
+          )
+
+      },
+      test("Row decoding errors are typed failures") {
+        val program =
+          for
+            given DataSource <- ZIO.service[DataSource]
+            // name is a text column holding non numeric values
+            query <- sql"SELECT name FROM users".zQuery[Int].exit
+            stream <- sql"SELECT name FROM users"
+              .zStream[Int]()
+              .flatMap(_.runCollect)
+              .exit
+          yield (query, stream)
+
+        program
+          .map((query, stream) =>
+            assert(query)(fails(isSubtype[SQLException](anything))) &&
+              // Magnum's ResultSetIterator wraps the driver exception
+              assert(stream)(fails(isSubtype[SqlException](anything)))
+          )
+
+      },
+      test("An invalid fetch size is a typed failure") {
+        val program =
+          for
+            given DataSource <- ZIO.service[DataSource]
+            exit <- sql"SELECT id FROM users"
+              .zStream[Int](fetchSize = -1)
+              .flatMap(_.runCollect)
+              .exit
           yield exit
 
         program

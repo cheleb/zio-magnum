@@ -114,7 +114,7 @@ private def prepareStatement(
         connection.prepareStatement(frag.sqlString)
       )
     )
-  _ = frag.writer.write(ps, 1)
+  _ <- ZIO.attempt(frag.writer.write(ps, 1))
 yield ps
 
 /** Creates a new connection using the current DataSource and sets in the
@@ -334,7 +334,8 @@ extension [A](query: Query[A])(using reader: DbCodec[A])
             Cause.fail(e)
           )
         )
-    yield (execTime, reader.read(rs)))
+      result <- ZIO.attemptBlocking(reader.read(rs))
+    yield (execTime, result))
       .map((execTime, result) =>
         sqlLogger.log(
           SqlSuccessEvent(
@@ -397,7 +398,7 @@ extension [A](query: Query[A])(using reader: DbCodec[A])
 
       ps <- prepareStatement(connection, query.frag)
 
-      _ = ps.setFetchSize(fetchSize)
+      _ <- ZIO.attempt(ps.setFetchSize(fetchSize))
 
       rs <- ZIO.fromAutoCloseable(
         ZIO.attemptBlocking(ps.executeQuery())
@@ -429,7 +430,7 @@ extension (update: Update)(using sqlLogger: SqlLogger)
           connection.prepareStatement(update.frag.sqlString)
         )
       )
-      _ = update.frag.writer.write(ps, 1)
+      _ <- ZIO.attempt(update.frag.writer.write(ps, 1))
       _ <- ZIO.logDebug(
         s"Update: ${update.frag.sqlString} with params: ${update.frag.params}"
       )
