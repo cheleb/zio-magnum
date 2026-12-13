@@ -9,6 +9,8 @@ import javax.sql.DataSource
 import scala.util.control.NoStackTrace
 import scala.language.implicitConversions
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
+import scala.concurrent.duration.FiniteDuration
 
 object TransactorSpec
     extends ZIOSpecDefault
@@ -27,6 +29,35 @@ object TransactorSpec
   private case class Unbindable(value: String)
   private given DbCodec[Unbindable] =
     DbCodec[String].biMap(Unbindable(_), _ => throw BindingError)
+
+  /** A value whose codec takes 500 ms to bind. */
+  private case class SlowToBind(value: String)
+  private given DbCodec[SlowToBind] =
+    DbCodec[String].biMap(
+      SlowToBind(_),
+      v =>
+        Thread.sleep(500)
+        v.value
+    )
+
+  /** A value whose codec takes 500 ms to read. */
+  private case class SlowToRead(value: String)
+  private given DbCodec[SlowToRead] =
+    DbCodec[String].biMap(
+      s =>
+        Thread.sleep(500)
+        SlowToRead(s)
+      ,
+      _.value
+    )
+
+  /** Records the duration of each successful statement. */
+  private class RecordingLogger extends SqlLogger:
+    val durations = AtomicReference(Vector.empty[FiniteDuration])
+    def log(event: SqlSuccessEvent): Unit =
+      val _ = durations.updateAndGet(_ :+ event.execTime)
+    def exceptionMsg(event: SqlExceptionEvent): String =
+      event.cause.getMessage
 
   override def spec: ZSpec[TestEnvironment & Scope, Any] =
     suite("ZIO Magnum")(
@@ -200,6 +231,62 @@ object TransactorSpec
 
         program
           .map(exit => assert(exit)(fails(isSubtype[SQLException](anything))))
+
+      },
+      test("zUpdate logs its duration in milliseconds") {
+        val logger = RecordingLogger()
+
+        val program =
+          for
+            given DataSource <- ZIO.service[DataSource]
+            _ <- {
+              given SqlLogger = logger
+              sql"UPDATE users SET name = name WHERE id = 1 AND pg_sleep(0.05) IS NOT NULL".zUpdate
+            }
+          yield logger.durations.get
+
+        program
+          .map(logged =>
+            assertTrue(logged.size == 1, logged.head.toMillis >= 50)
+          )
+
+      },
+      test("Logged durations exclude parameter binding") {
+        val logger = RecordingLogger()
+
+        val program =
+          for
+            given DataSource <- ZIO.service[DataSource]
+            value = SlowToBind("nobody")
+            _ <- {
+              given SqlLogger = logger
+              sql"UPDATE users SET name = name WHERE name = $value".zUpdate *>
+                sql"SELECT id FROM users WHERE name = $value".zQuery[Int]
+            }
+          yield logger.durations.get
+
+        program
+          .map(logged =>
+            assertTrue(logged.size == 2, logged.forall(_.toMillis < 500))
+          )
+
+      },
+      test("zQuery duration includes reading the rows") {
+        val logger = RecordingLogger()
+
+        val program =
+          for
+            given DataSource <- ZIO.service[DataSource]
+            _ <- {
+              given SqlLogger = logger
+              sql"SELECT name FROM users WHERE id = 1".zQuery[SlowToRead]
+            }
+          yield logger.durations.get
+
+        program
+          .map(logged =>
+            assertTrue(logged.size == 1, logged.head.toMillis >= 500)
+          )
 
       }
     ).provide(

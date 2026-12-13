@@ -11,7 +11,6 @@ import zio.Exit.Success
 import zio.Exit.Failure
 import scala.concurrent.duration.FiniteDuration
 import scala.concurrent.duration.MILLISECONDS
-import scala.concurrent.duration.SECONDS
 import scala.language.implicitConversions
 
 /** ZIO Magnum is a ZIO-based library for working with SQL databases in a
@@ -323,19 +322,20 @@ extension [A](query: Query[A])(using reader: DbCodec[A])
   ): Task[Vector[A]] = ZIO.scoped:
     (for
       ps <- prepareStatement(connection, query.frag)
-      (execTime, rs) <- ZIO
+      // Time the execution and the reading of the rows, not the preparation.
+      timedResult <- ZIO
         .fromAutoCloseable(
           ZIO.attemptBlocking(ps.executeQuery())
         )
-        .timed
         .tapError(e =>
           ZIO.logErrorCause(
             s"Failed to execute query: ${e.getMessage()}",
             Cause.fail(e)
           )
         )
-      result <- ZIO.attemptBlocking(reader.read(rs))
-    yield (execTime, result))
+        .flatMap(rs => ZIO.attemptBlocking(reader.read(rs)))
+        .timed
+    yield timedResult)
       .map((execTime, result) =>
         sqlLogger.log(
           SqlSuccessEvent(
@@ -434,14 +434,15 @@ extension (update: Update)(using sqlLogger: SqlLogger)
       _ <- ZIO.logDebug(
         s"Update: ${update.frag.sqlString} with params: ${update.frag.params}"
       )
-      result <- ZIO.attemptBlocking(ps.executeUpdate())
-    yield result).timed
+      // Time the execution only, not the preparation.
+      timedResult <- ZIO.attemptBlocking(ps.executeUpdate()).timed
+    yield timedResult)
       .map((execTime, result) =>
         sqlLogger.log(
           SqlSuccessEvent(
             update.frag.sqlString,
             SqlLogParams.Fragment(update.frag.params),
-            FiniteDuration(execTime.toSeconds(), SECONDS)
+            FiniteDuration(execTime.toMillis(), MILLISECONDS)
           )
         )
         result
