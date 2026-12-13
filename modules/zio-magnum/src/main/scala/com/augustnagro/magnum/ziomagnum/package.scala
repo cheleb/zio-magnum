@@ -433,7 +433,8 @@ extension (update: Update)(using sqlLogger: SqlLogger)
       _ <- ZIO.logDebug(
         s"Update: ${update.frag.sqlString} with params: ${update.frag.params}"
       )
-    yield ps.executeUpdate()).timed
+      result <- ZIO.attemptBlocking(ps.executeUpdate())
+    yield result).timed
       .map((execTime, result) =>
         sqlLogger.log(
           SqlSuccessEvent(

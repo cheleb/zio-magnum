@@ -4,6 +4,7 @@ import zio.*
 import zio.test.Assertion.*
 import zio.test.{Spec as ZSpec, *}
 import com.augustnagro.magnum.*
+import java.sql.SQLException
 import javax.sql.DataSource
 import scala.util.control.NoStackTrace
 import scala.language.implicitConversions
@@ -120,6 +121,19 @@ object TransactorSpec
 
         program
           .map(count => assert(count(0))(equalTo(5)))
+
+      },
+      test("zUpdate reports SQL errors as typed failures") {
+        val program =
+          for
+            given DataSource <- ZIO.service[DataSource]
+            // name is NOT NULL: violates the constraint when executed
+            exit <-
+              sql"INSERT INTO users (name, myuuid) VALUES (NULL, ${UUID.randomUUID()})".zUpdate.exit
+          yield exit
+
+        program
+          .map(exit => assert(exit)(fails(isSubtype[SQLException](anything))))
 
       }
     ).provide(
