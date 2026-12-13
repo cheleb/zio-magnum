@@ -11,7 +11,6 @@ import zio.Exit.Success
 import zio.Exit.Failure
 import scala.concurrent.duration.FiniteDuration
 import scala.concurrent.duration.MILLISECONDS
-import scala.concurrent.duration.SECONDS
 import scala.language.implicitConversions
 
 /** ZIO Magnum is a ZIO-based library for working with SQL databases in a
@@ -114,7 +113,7 @@ private def prepareStatement(
         connection.prepareStatement(frag.sqlString)
       )
     )
-  _ = frag.writer.write(ps, 1)
+  _ <- ZIO.attempt(frag.writer.write(ps, 1))
 yield ps
 
 /** Creates a new connection using the current DataSource and sets in the
@@ -323,18 +322,20 @@ extension [A](query: Query[A])(using reader: DbCodec[A])
   ): Task[Vector[A]] = ZIO.scoped:
     (for
       ps <- prepareStatement(connection, query.frag)
-      (execTime, rs) <- ZIO
+      // Time the execution and the reading of the rows, not the preparation.
+      timedResult <- ZIO
         .fromAutoCloseable(
           ZIO.attemptBlocking(ps.executeQuery())
         )
-        .timed
         .tapError(e =>
           ZIO.logErrorCause(
             s"Failed to execute query: ${e.getMessage()}",
             Cause.fail(e)
           )
         )
-    yield (execTime, reader.read(rs)))
+        .flatMap(rs => ZIO.attemptBlocking(reader.read(rs)))
+        .timed
+    yield timedResult)
       .map((execTime, result) =>
         sqlLogger.log(
           SqlSuccessEvent(
@@ -397,7 +398,7 @@ extension [A](query: Query[A])(using reader: DbCodec[A])
 
       ps <- prepareStatement(connection, query.frag)
 
-      _ = ps.setFetchSize(fetchSize)
+      _ <- ZIO.attempt(ps.setFetchSize(fetchSize))
 
       rs <- ZIO.fromAutoCloseable(
         ZIO.attemptBlocking(ps.executeQuery())
@@ -429,17 +430,19 @@ extension (update: Update)(using sqlLogger: SqlLogger)
           connection.prepareStatement(update.frag.sqlString)
         )
       )
-      _ = update.frag.writer.write(ps, 1)
+      _ <- ZIO.attempt(update.frag.writer.write(ps, 1))
       _ <- ZIO.logDebug(
         s"Update: ${update.frag.sqlString} with params: ${update.frag.params}"
       )
-    yield ps.executeUpdate()).timed
+      // Time the execution only, not the preparation.
+      timedResult <- ZIO.attemptBlocking(ps.executeUpdate()).timed
+    yield timedResult)
       .map((execTime, result) =>
         sqlLogger.log(
           SqlSuccessEvent(
             update.frag.sqlString,
             SqlLogParams.Fragment(update.frag.params),
-            FiniteDuration(execTime.toSeconds(), SECONDS)
+            FiniteDuration(execTime.toMillis(), MILLISECONDS)
           )
         )
         result
